@@ -59,7 +59,7 @@ curl -s http://localhost:8000/schedules \
   -d "{\"title\":\"Morning digest\",\"prompt\":\"Summarize my project updates.\",\"every_minutes\":60}"
 ```
 
-A schedule created without `starts_at` is due after one hour. Then:
+A schedule created without `starts_at` is due after `every_minutes` (one hour in this example). Then:
 
 ```bash
 curl -s -X POST http://localhost:8000/scheduler/tick -H "content-type: application/json" -d "{}"

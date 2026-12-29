@@ -1,75 +1,89 @@
 # Clicky Recurring Runs
 
-A small typed REST API for user-requested recurring agent work. It stores schedules in SQLite, queues every due occurrence, and prevents duplicate queue rows when scheduler ticks overlap.
+A local FastAPI demo that stores explicit recurring schedules in SQLite and queues one run row per due occurrence. It does not call HeyClicky, run an agent, or execute the stored prompt. Runs stay `queued`.
 
-## Why this demo
+HeyClicky is a voice-first interface for AI agents on the Mac. This demo explores one backend detail behind recurring work: turning an explicit schedule into inspectable run records without inferring when someone wants an agent to act. Public product pages: [HeyClicky careers](https://www.heyclicky.com/careers), [HeyClicky Trust](https://www.heyclicky.com/trust), [HeyClicky changelog](https://www.heyclicky.com/changelog).
 
-HeyClicky is a voice-first interface for AI agents on the Mac. Its public product updates show that recurring work is user initiated and visible, while its Trust page emphasizes user control. This demo explores one backend detail behind that kind of feature: turning an explicit schedule into reliable, inspectable run records without silently inferring when someone wants an agent to act.
+## Highlights
 
-The service does not connect to HeyClicky or call an AI model. It is a local, standalone portfolio demo.
+- **Schedules are explicit.** `POST /schedules` needs `title`, `prompt` and `every_minutes` (1 to 43200). `starts_at` is optional and must include a timezone. Without it, the first run is one interval after creation.
+- **Ticks enqueue due work.** `POST /scheduler/tick` uses the current UTC time, or `at` if you send one. There is no background loop: nothing is queued until a tick runs.
+- **Duplicate occurrences are blocked.** A tick takes SQLite `BEGIN IMMEDIATE`. `UNIQUE (schedule_id, occurrence_at)` plus `ON CONFLICT DO NOTHING` stop a second row for the same occurrence. Tests fire 8 concurrent ticks and expect one run.
+- **Catch-up is capped.** One tick creates at most 500 occurrences across schedules.
+- **Pause and resume.** Pause stops ticks from enqueueing that schedule. Resume sets `next_run_at` to now plus one interval, so missed slots are not replayed.
 
-## Run it
+## Architecture
 
-Python 3.9 or newer is required.
+```text
+HTTP  FastAPI (app/main.py)
+         |
+      app/store.py
+         |
+      SQLite  (.data/heyclicky-demo.db, or CLICKY_DEMO_DB)
+```
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/healthz` | `{ "status": "ok" }` |
+| `POST` | `/schedules` | Create a schedule (`201`) |
+| `GET` | `/schedules` | List schedules and `next_run_at` |
+| `POST` | `/schedules/{id}/pause` | Disable a schedule |
+| `POST` | `/schedules/{id}/resume` | Enable it with a fresh interval |
+| `POST` | `/scheduler/tick` | Enqueue due occurrences |
+| `GET` | `/runs` | List queued runs. Optional `schedule_id`. `limit` default 100, max 500 |
+
+OpenAPI UI is served by FastAPI at `/docs`.
+
+## Quick start
+
+Python 3.9 or newer (`pyproject.toml`).
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
+python -m venv .venv
+```
+
+Activate the venv (`.venv\Scripts\activate` on Windows, `source .venv/bin/activate` on Unix), then:
+
+```bash
 python -m pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
-Open `http://127.0.0.1:8000/docs` for the generated OpenAPI explorer.
+Open the URL Uvicorn prints. FastAPI serves the OpenAPI UI at `/docs` on that host. The curl examples below use port 8000.
 
-The SQLite file is created at `.data/heyclicky-demo.db`. Set `CLICKY_DEMO_DB=/path/to/file.sqlite3` to choose another location.
-
-## API
-
-- `POST /schedules` — create an explicit schedule. The first run defaults to one interval from creation; `starts_at` can set an exact timezone-aware start.
-- `GET /schedules` — list schedules and their next run time.
-- `POST /schedules/{id}/pause` — stop a schedule.
-- `POST /schedules/{id}/resume` — resume it with a fresh interval, so missed work does not suddenly flood the queue.
-- `POST /scheduler/tick` — enqueue due occurrences. Omit `at` to use the current UTC time; provide it to replay a deterministic clock in a demo.
-- `GET /runs` — inspect queued runs, optionally filtered by `schedule_id`.
-- `GET /healthz` — health check.
-
-Ticks take a SQLite `BEGIN IMMEDIATE` write lock before checking due times. A unique `(schedule_id, occurrence_at)` constraint is the final guard against duplicate rows. Long outages are caught up in batches of at most 500 occurrences per tick.
-
-## Example
-
-Create a schedule:
+The SQLite file is created at `.data/heyclicky-demo.db`. Set `CLICKY_DEMO_DB` to another path if you want.
 
 ```bash
-curl -s http://127.0.0.1:8000/schedules \
-  -H 'content-type: application/json' \
-  -d '{"title":"Morning digest","prompt":"Summarize my project updates.","every_minutes":60}'
+curl -s http://localhost:8000/schedules \
+  -H "content-type: application/json" \
+  -d "{\"title\":\"Morning digest\",\"prompt\":\"Summarize my project updates.\",\"every_minutes\":60}"
 ```
 
-The schedule becomes due after one hour. Once due, ask the scheduler to enqueue it and inspect the queue:
+A schedule created without `starts_at` is due after `every_minutes` (one hour in this example). Then:
 
 ```bash
-curl -s -X POST http://127.0.0.1:8000/scheduler/tick -H 'content-type: application/json' -d '{}'
-curl -s http://127.0.0.1:8000/runs
+curl -s -X POST http://localhost:8000/scheduler/tick -H "content-type: application/json" -d "{}"
+curl -s http://localhost:8000/runs
 ```
 
-A second tick at the same time creates no duplicate run. See [`demo/session.txt`](demo/session.txt) for a captured API session.
+A second tick at the same time creates no duplicate run. [`demo/session.txt`](demo/session.txt) is a captured session. [`demo/run_demo.py`](demo/run_demo.py) replays that flow against a temporary database.
 
-## Tests
+## Tests and CI
 
 ```bash
 python -m pip install -r requirements.txt
 pytest
 ```
 
-The tests cover catch-up, repeated and concurrent ticks, pause/resume behavior, timezone validation, and missing schedules.
+`tests/test_api.py` covers catch-up, a repeated tick, concurrent ticks, pause/resume, a timezone-free `starts_at`, and a missing schedule on pause. There is no CI workflow.
 
-## Product references
+## Limits
 
-- [HeyClicky careers](https://www.heyclicky.com/careers) — current roles and the team's emphasis on shipping quickly with attention to detail.
-- [HeyClicky Trust](https://www.heyclicky.com/trust) — product control and privacy notes.
-- [HeyClicky changelog](https://www.heyclicky.com/changelog) — public product changes, including routines and background agents.
-- [Nilesh Rathore](https://nilesh.so/) — product engineer at HeyClicky; describes the goal as a simple voice interface for AI agents.
+- Local demo. No worker consumes queued runs. Status is only `queued`.
+- No authentication.
+- This repository does not connect to HeyClicky.
+- `requirements.txt` includes `pytest` and `httpx`. `pyproject.toml` lists those as optional `test` extras.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).

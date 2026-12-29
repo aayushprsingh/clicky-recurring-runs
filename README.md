@@ -2,6 +2,8 @@
 
 A local FastAPI demo that stores explicit recurring schedules in SQLite and queues one run row per due occurrence. It does not call HeyClicky, run an agent, or execute the stored prompt. Runs stay `queued`.
 
+HeyClicky is a voice-first interface for AI agents on the Mac. This demo explores one backend detail behind recurring work: turning an explicit schedule into inspectable run records without inferring when someone wants an agent to act. Public product pages: [HeyClicky careers](https://www.heyclicky.com/careers), [HeyClicky Trust](https://www.heyclicky.com/trust), [HeyClicky changelog](https://www.heyclicky.com/changelog).
+
 ## Highlights
 
 - **Schedules are explicit.** `POST /schedules` needs `title`, `prompt` and `every_minutes` (1 to 43200). `starts_at` is optional and must include a timezone. Without it, the first run is one interval after creation.
@@ -79,7 +81,7 @@ pytest
 
 - Local demo. No worker consumes queued runs. Status is only `queued`.
 - No authentication.
-- Product context in the previous README pointed at HeyClicky's public pages. This repository still does not connect to that product.
+- This repository does not connect to HeyClicky.
 - `requirements.txt` includes `pytest` and `httpx`. `pyproject.toml` lists those as optional `test` extras.
 
 ## License
